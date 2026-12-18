@@ -1,0 +1,103 @@
+{
+  "name": "AI Video Factory - Publish Dispatcher (Starter)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ai-video-factory-publish",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "1a2a3a4a-1111-4111-8111-111111111111",
+      "name": "Backend Publish Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-900, 0],
+      "webhookId": "ai-video-factory-publish"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body ?? $json;\nconst item = body.publishing_item ?? body;\nconst required = ['id','video_id','platform','scheduled_at','idempotency_key'];\nconst missing = required.filter(k => !item[k]);\nif (missing.length) throw new Error('Invalid publishing_item; missing: ' + missing.join(', '));\nif (!['youtube','instagram','linkedin'].includes(item.platform)) throw new Error('Unsupported platform: ' + item.platform);\nreturn [{json: {publishing_item: item, backend_base_url: $env.AIFV_BACKEND_URL || 'http://host.docker.internal:8000'}}];"
+      },
+      "id": "2b2a3a4a-2222-4222-8222-222222222222",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-680, 0]
+    },
+    {
+      "parameters": {
+        "url": "={{$json.backend_base_url + '/videos/' + $json.publishing_item.video_id}}",
+        "options": {"response": {"response": {"neverError": true}}}
+      },
+      "id": "3c2a3a4a-3333-4333-8333-333333333333",
+      "name": "Fetch Video From FastAPI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-440, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const queue = $('Validate Request').first().json.publishing_item;\nconst video = $json;\nif (!video || !video.id) throw new Error('Video not found in FastAPI response');\nif (video.status !== 'approved') throw new Error('Publishing blocked: video status is ' + video.status + ', expected approved');\nif (!video.video_url) throw new Error('Publishing blocked: video has no video_url');\nreturn [{json: {publishing_item: queue, video, media_url: video.video_url, platform: queue.platform}}];"
+      },
+      "id": "4d2a3a4a-4444-4444-8444-444444444444",
+      "name": "Approval And Media Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-200, 0]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {"conditions": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2}, "conditions": [{"leftValue": "={{$json.platform}}", "rightValue": "youtube", "operator": {"type": "string", "operation": "equals"}}], "combinator": "and"}, "renameOutput": true, "outputKey": "youtube"},
+            {"conditions": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2}, "conditions": [{"leftValue": "={{$json.platform}}", "rightValue": "instagram", "operator": {"type": "string", "operation": "equals"}}], "combinator": "and"}, "renameOutput": true, "outputKey": "instagram"},
+            {"conditions": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 2}, "conditions": [{"leftValue": "={{$json.platform}}", "rightValue": "linkedin", "operator": {"type": "string", "operation": "equals"}}], "combinator": "and"}, "renameOutput": true, "outputKey": "linkedin"}
+          ]
+        },
+        "options": {}
+      },
+      "id": "5e2a3a4a-5555-4555-8555-555555555555",
+      "name": "Route By Platform",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [40, 0]
+    },
+    {
+      "parameters": {"jsCode": "const {publishing_item, video, media_url} = $json;\nreturn [{json: {status: 'ready_for_youtube_upload_node', publishing_item, video, media_url, required_setup: 'Add the official YouTube upload node here; connect n8n YouTube OAuth2 credentials; map media_url/binary upload, title, description and privacy settings. Do not mark published until YouTube returns a video ID.'}}];"},
+      "id": "6f2a3a4a-6666-4666-8666-666666666666",
+      "name": "YouTube - Upload Integration Point",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, -240]
+    },
+    {
+      "parameters": {"jsCode": "const {publishing_item, video, media_url} = $json;\nreturn [{json: {status: 'ready_for_instagram_upload_node', publishing_item, video, media_url, required_setup: 'Add the official Instagram Graph API publishing sequence here. Requires an eligible Instagram Professional account, Meta app permissions, a publicly reachable media URL and container publish/status handling.'}}];"},
+      "id": "7a2a3a4a-7777-4777-8777-777777777777",
+      "name": "Instagram - Upload Integration Point",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 0]
+    },
+    {
+      "parameters": {"jsCode": "const {publishing_item, video, media_url} = $json;\nreturn [{json: {status: 'ready_for_linkedin_upload_node', publishing_item, video, media_url, required_setup: 'Add the official LinkedIn Posts API video upload sequence here. Requires an approved LinkedIn app, member/organization permissions, video upload initialization, binary transfer and post creation.'}}];"},
+      "id": "8b2a3a4a-8888-4888-8888-888888888888",
+      "name": "LinkedIn - Upload Integration Point",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 240]
+    }
+  ],
+  "connections": {
+    "Backend Publish Webhook": {"main": [[{"node": "Validate Request", "type": "main", "index": 0}]]},
+    "Validate Request": {"main": [[{"node": "Fetch Video From FastAPI", "type": "main", "index": 0}]]},
+    "Fetch Video From FastAPI": {"main": [[{"node": "Approval And Media Gate", "type": "main", "index": 0}]]},
+    "Approval And Media Gate": {"main": [[{"node": "Route By Platform", "type": "main", "index": 0}]]},
+    "Route By Platform": {"main": [[{"node": "YouTube - Upload Integration Point", "type": "main", "index": 0}], [{"node": "Instagram - Upload Integration Point", "type": "main", "index": 0}], [{"node": "LinkedIn - Upload Integration Point", "type": "main", "index": 0}]]}
+  },
+  "active": false,
+  "settings": {"executionOrder": "v1", "timezone": "Europe/Berlin"},
+  "versionId": "9c2a3a4a-9999-4999-8999-999999999999",
+  "meta": {"templateCredsSetupCompleted": false},
+  "tags": []
+}
